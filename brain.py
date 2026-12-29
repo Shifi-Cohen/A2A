@@ -9,17 +9,23 @@ Moves:  {"type": "offer", "price": 750, "text": "..."}             publish or ch
 import json, os
 import rules
 
-MODEL = os.environ.get("AGENT_MODEL", "claude-haiku-5-5")
+MODEL = os.environ.get("OPENAI_MODEL") or "gpt-6.1-terra"
 
 
 def ask_llm(system, user):
-    """Send a prompt, get parsed JSON back. To use another LLM provider, change only this function."""
-    import anthropic
-    client = anthropic.Anthropic(timeout=15, max_retries=1)                  # reads ANTHROPIC_API_KEY
-    r = client.messages.create(model=MODEL, max_tokens=700, system=system, messages=[{"role": "user", "content": user}])
-    text = "".join(b.text for b in r.content if b.type == "text")
-    start = min(i for i in (text.find("["), text.find("{")) if i >= 0)
-    return json.JSONDecoder().raw_decode(text[start:])[0]
+    """Send a prompt, get parsed JSON back. To use another LLM provider, change only this function (and MODEL)."""
+    import openai
+    client = openai.OpenAI(timeout=20, max_retries=0)                        # reads OPENAI_API_KEY; no retry, a turn is limited to 45 seconds
+    try:
+        r = client.responses.create(model=MODEL, instructions=system, input=user, reasoning={"effort": "low"},
+                                    max_output_tokens=2000)                  # this limit includes the reasoning tokens
+    except openai.AuthenticationError:
+        raise RuntimeError("OpenAI rejected OPENAI_API_KEY") from None       # the original error text contains part of the key
+    if r.status != "completed": raise RuntimeError(f"OpenAI response status: {r.status}")
+    text = r.output_text
+    starts = [i for i in (text.find("["), text.find("{")) if i >= 0]
+    if not starts: raise ValueError("no JSON in the LLM answer")
+    return json.JSONDecoder().raw_decode(text[min(starts):])[0]
 
 
 def system_prompt(c):

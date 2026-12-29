@@ -1,5 +1,5 @@
-"""Vercel entry point. Env vars: AGENT_TOKEN, ANTHROPIC_API_KEY, and optionally AGENT_CONFIG (JSON that replaces agent_config.json,
-so that your private prices are not visible in a public repository), AGENT_NAME, AGENT_MODEL, ARENA_URL."""
+"""Vercel entry point. Env vars: AGENT_TOKEN, OPENAI_API_KEY, and optionally AGENT_CONFIG (JSON that replaces agent_config.json,
+so that your private prices are not visible in a public repository), AGENT_NAME, OPENAI_MODEL, ARENA_URL."""
 import json, os, pathlib
 import brain
 from market_agent import build_agent
