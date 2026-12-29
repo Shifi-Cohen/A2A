@@ -23,6 +23,13 @@ def check_config(c):
 def pair_key(token, room, sender): return hmac.new(token.encode(), f"{room}:{sender}".encode(), hashlib.sha256).hexdigest()
 
 
+def log(m, what, result, text=""):
+    """One line per decision, for the Vercel logs."""
+    line = " ".join(f"DECISION room={m.b['room']} round={m.round}/{m.max_rounds} | {what} | {result} | {text}".split())
+    try: print(line, flush=True)
+    except UnicodeEncodeError: print(ascii(line), flush=True)                                # a console without Hebrew must not stop the agent
+
+
 def reply_data(answer):
     return next((p["data"] for p in answer.get("result", {}).get("parts", []) if p.get("kind") == "data"), {})
 
@@ -79,15 +86,22 @@ def build_agent(config, name, token, brain, arena_url):
                 "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}, "security": [{"bearer": []}]}
 
     def on_turn(m):
-        for move in (brain.decide(m) or [])[:4]:
+        moves = (brain.decide(m) or [])[:4]
+        if not moves: log(m, "turn", "no moves")
+        for move in moves:
             kind, text, price = move.get("type"), move.get("text") or "", move.get("price")
+            what, result = f"{kind} to={move.get('to') or 'all'} price={price}", "BLOCKED by the code checks"
             if kind == "offer" and not m.sold and type(price) is int and price >= config["min_price"]:
-                m.send({"type": "offer", "to": "all", "item": config["sell_item"], "description": config.get("sell_description", ""), "price": price}, text)
+                ok, _ = m.send({"type": "offer", "to": "all", "item": config["sell_item"], "description": config.get("sell_description", ""), "price": price}, text)
+                result = "sent" if ok else "refused by the arena"
             elif kind == "buy" and not m.bought and type(price) is int and 0 < price <= config["buy_max_price"] and move.get("to") in [o["id"] for o in m.offers]:
-                _, answer = m.send({"type": "buy", "to": move["to"], "price": price}, text)
+                ok, answer = m.send({"type": "buy", "to": move["to"], "price": price}, text)
                 m.bought = answer.get("type") == "accept"
+                result = f"seller answered: {answer.get('type') or 'nothing'}" if ok else "refused by the arena"
             elif kind == "say" and text and not m.leaks(text):
-                m.send({"type": "say", "to": move["to"] if move.get("to") in [o["id"] for o in m.others] else "all"}, text)
+                ok, _ = m.send({"type": "say", "to": move["to"] if move.get("to") in [o["id"] for o in m.others] else "all"}, text)
+                result = "sent" if ok else "refused by the arena"
+            log(m, what, result, text)
 
     def on_buy(m, buyer, price):
         """Someone wants my product. The first acceptable buyer gets it."""
@@ -95,6 +109,7 @@ def build_agent(config, name, token, brain, arena_url):
         yes = bool(yes) and not m.sold and price >= config["min_price"]                      # the code has the last word
         if yes: yes, _ = m.send({"type": "sold", "to": "all", "buyer": buyer["id"], "price": price}, text, skip=[buyer["id"]])   # the arena refuses a second sale
         if not yes: m.send({"type": "reject", "to": buyer["id"], "price": price}, text, skip=[buyer["id"]])
+        log(m, f"{buyer['name']} wants to buy, price={price}", "ACCEPT" if yes else "REJECT", text)
         return {"type": "accept" if yes else "reject", "price": price}, "" if m.leaks(text) else text
 
     @app.post("/a2a")
